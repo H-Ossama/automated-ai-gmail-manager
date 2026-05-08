@@ -325,7 +325,7 @@ export default function Dashboard({
               Learn how to get the most out of MailSweep with our documentation and guides.
             </p>
             <a
-              href="https://github.com/Houssam-Dev/mailsweep-ai"
+              href="https://github.com/H-Ossama/automated-ai-gmail-manager"
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-2 text-indigo-600 hover:text-indigo-700 font-medium text-sm"

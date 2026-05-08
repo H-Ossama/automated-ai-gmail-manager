@@ -1,4 +1,4 @@
-import { ArrowRight, Cpu, Lock, Mail, Shield, Settings } from 'lucide-react';
+import { ArrowRight, Cpu, Lock, Mail, Shield } from 'lucide-react';
 
 interface WelcomeScreenProps {
   onStart: () => void;
@@ -10,13 +10,11 @@ export default function WelcomeScreen({ onStart }: WelcomeScreenProps) {
       {/* Top nav bar */}
       <header className="flex items-center justify-between px-8 py-5 border-b border-slate-200 bg-white">
         <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-slate-900 flex items-center justify-center">
-            <Mail size={18} className="text-white" />
+            <img src="/icon.png" alt="MailSweep" className="w-9 h-9 object-cover rounded-xl" />
+            <span className="text-base font-semibold text-slate-900 tracking-tight">MailSweep</span>
           </div>
-          <span className="text-base font-semibold text-slate-900 tracking-tight">MailSweep</span>
-        </div>
         <a
-          href="https://github.com/Houssam-Dev/mailsweep-ai"
+          href="https://github.com/H-Ossama/automated-ai-gmail-manager"
           target="_blank"
           rel="noopener noreferrer"
           className="text-sm text-slate-500 hover:text-slate-900 transition-colors font-medium"

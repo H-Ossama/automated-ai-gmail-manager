@@ -52,9 +52,9 @@ export default function Sidebar({
           <div className="flex items-center gap-4">
             <div className="group relative w-12 h-12 shrink-0">
               <div className="absolute inset-0 bg-indigo-500 rounded-2xl blur-lg opacity-40 group-hover:opacity-60 transition-opacity" />
-              <div className="relative w-full h-full bg-gradient-to-br from-indigo-500 to-violet-600 rounded-2xl flex items-center justify-center shadow-2xl ring-1 ring-white/20">
-                <Trash2 size={24} className="text-white" />
-              </div>
+              <div className="relative w-full h-full">
+              <img src="/icon.png" alt="MailSweep" className="w-full h-full rounded-2xl object-cover" />
+            </div>
             </div>
             <div className="min-w-0">
               <h1 className="text-xl font-black tracking-tight text-white leading-none">MailSweep</h1>
