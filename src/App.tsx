@@ -400,6 +400,7 @@ export default function App() {
             onLmStudioConnected={handleLmStudioConnected}
             onActivity={addActivity}
             onResetAll={handleResetAll}
+            onNavigate={setCurrentPage}
           />
         );
       default:

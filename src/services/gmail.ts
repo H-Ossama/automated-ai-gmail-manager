@@ -1,17 +1,13 @@
 import type { EmailMessage } from '../types';
 
-declare const gapi: any;
 declare const google: any;
 
-const DISCOVERY_DOCS = ['https://www.googleapis.com/discovery/v1/apis/gmail/v1/rest'];
+const GMAIL_API_BASE = 'https://gmail.googleapis.com/gmail/v1';
 const GMAIL_SCOPES = 'https://www.googleapis.com/auth/gmail.modify';
 
+let accessToken: string | null = null;
 let tokenClient: any = null;
-
-async function loadGapiAndGsi(): Promise<void> {
-  await loadScript('https://apis.google.com/js/api.js');
-  await loadScript('https://accounts.google.com/gsi/client');
-}
+let currentClientId: string | null = null;
 
 function loadScript(src: string): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -29,87 +25,116 @@ function loadScript(src: string): Promise<void> {
   });
 }
 
-/**
- * Initializes the Google API client library with a Client ID.
- * This does NOT trigger a popup.
- */
+async function loadGsi(): Promise<void> {
+  await loadScript('https://accounts.google.com/gsi/client');
+}
+
+let lastRequestTime = 0;
+const MIN_REQUEST_INTERVAL = 110;
+
+async function rateLimitedFetch(url: string, options: RequestInit = {}): Promise<Response> {
+  const now = Date.now();
+  const elapsed = now - lastRequestTime;
+  if (elapsed < MIN_REQUEST_INTERVAL) {
+    await new Promise(r => setTimeout(r, MIN_REQUEST_INTERVAL - elapsed));
+  }
+  lastRequestTime = Date.now();
+  return fetch(url, options);
+}
+
+async function gmailApiRequest(endpoint: string, options: RequestInit = {}, retryOnAuthError = true, retries = 3): Promise<any> {
+  if (!accessToken) {
+    throw new Error('No access token. Please authenticate first.');
+  }
+  
+  const response = await rateLimitedFetch(`${GMAIL_API_BASE}${endpoint}`, {
+    ...options,
+    headers: {
+      'Authorization': `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+  
+  if (response.status === 401 && retryOnAuthError) {
+    await refreshGmailToken();
+    return gmailApiRequest(endpoint, options, false, retries);
+  }
+  
+  if (response.status === 429 && retries > 0) {
+    await new Promise(r => setTimeout(r, 2000));
+    return gmailApiRequest(endpoint, options, retryOnAuthError, retries - 1);
+  }
+  
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}));
+    throw new Error(error.error?.message || `API error: ${response.status}`);
+  }
+  
+  return response.json();
+}
+
 export async function initializeGmailClient(clientId: string): Promise<void> {
-  await loadGapiAndGsi();
-
+  await loadGsi();
+  currentClientId = clientId;
+  
   return new Promise((resolve, reject) => {
-    gapi.load('client', async () => {
-      try {
-        // According to the GSI migration guide, we should NOT pass clientId or scopes 
-        // to gapi.client.init. We use GSI (google.accounts.oauth2) for auth instead.
-        await gapi.client.init({
-          discoveryDocs: DISCOVERY_DOCS,
-        });
-
-        tokenClient = google.accounts.oauth2.initTokenClient({
-          client_id: clientId,
-          scope: GMAIL_SCOPES,
-          callback: (response: any) => {
-            if (response.error) {
-              console.error('GSI Callback Error:', response.error, response);
-            }
-          },
-        });
-
-        resolve();
-      } catch (err: any) {
-        const errorDetail = typeof err === 'object' ? JSON.stringify(err) : String(err);
-        console.error('GAPI Init Error detail:', errorDetail, err);
-        reject(new Error(err?.details || err?.message || 'GAPI initialization failed. Check your Client ID and network.'));
-      }
-    });
+    try {
+      tokenClient = google.accounts.oauth2.initTokenClient({
+        client_id: clientId,
+        scope: GMAIL_SCOPES,
+        callback: (response: any) => {
+          if (response.error) {
+            reject(new Error(response.error_description || response.error));
+          } else {
+            accessToken = response.access_token;
+            resolve();
+          }
+        },
+      });
+      resolve();
+    } catch (err: any) {
+      reject(new Error(err?.message || 'GIS initialization failed'));
+    }
   });
 }
 
-/**
- * Triggers the Google OAuth popup to get a NEW token.
- * MUST be called within a user-gesture handler (e.g. onClick).
- */
+export function setAccessToken(token: string) {
+  accessToken = token;
+}
+
 export async function requestNewToken(): Promise<string> {
   if (!tokenClient) throw new Error('Gmail client not initialized. Call initializeGmailClient first.');
-
+  
   return new Promise((resolve, reject) => {
-    // Override the callback for this specific request
-    const originalCallback = (tokenClient as any).callback;
-    (tokenClient as any).callback = (response: any) => {
+    const originalCallback = tokenClient.callback;
+    tokenClient.callback = (response: any) => {
       if (response.error) {
         reject(new Error(response.error_description || response.error));
       } else {
-        gapi.client.setToken(response);
+        accessToken = response.access_token;
         resolve(response.access_token);
       }
-      // Restore callback
-      (tokenClient as any).callback = originalCallback;
+      tokenClient.callback = originalCallback;
     };
     tokenClient.requestAccessToken({ prompt: 'consent' });
   });
 }
 
-/**
- * Sets an existing token into the GAPI client.
- * Does NOT trigger a popup.
- */
-export function setAccessToken(token: string) {
-  gapi.client.setToken({ access_token: token });
-}
-
 export async function refreshGmailToken(): Promise<string> {
+  if (!currentClientId) throw new Error('Token client not initialized');
+  
   if (!tokenClient) {
-    throw new Error('Token client not initialized');
+    await initializeGmailClient(currentClientId);
   }
+  
   return new Promise((resolve, reject) => {
     const originalCallback = tokenClient.callback;
     tokenClient.callback = (response: any) => {
       if (response.error) {
-        reject(new Error(response.error));
+        reject(new Error(response.error_description || response.error));
       } else {
-        if (gapi.client.setToken) {
-          gapi.client.setToken({ access_token: response.access_token });
-        }
+        accessToken = response.access_token;
         resolve(response.access_token);
       }
       tokenClient.callback = originalCallback;
@@ -135,63 +160,50 @@ export interface FetchEmailsOptions {
 }
 
 export async function fetchEmails(options: FetchEmailsOptions = {}): Promise<{ emails: EmailMessage[]; nextPageToken?: string }> {
-  const response = await gapi.client.gmail.users.messages.list({
-    userId: 'me',
-    maxResults: options.maxResults || 100,
-    pageToken: options.pageToken,
-    q: options.query,
-    includeSpamTrash: false,
+  const params = new URLSearchParams({
+    maxResults: String(options.maxResults || 100),
+    includeSpamTrash: 'false',
   });
-
-  const messages = response.result.messages || [];
+  if (options.pageToken) params.set('pageToken', options.pageToken);
+  if (options.query) params.set('q', options.query);
+  
+  const response = await gmailApiRequest(`/users/me/messages?${params}`);
+  
+  const messages = response.messages || [];
   const emails: EmailMessage[] = [];
-
-  // Fetch in batches of 10 to avoid rate limiting
-  for (let i = 0; i < messages.length; i += 10) {
-    const batch = messages.slice(i, i + 10);
-    const batchResults = await Promise.all(
-      batch.map(async (msg: any) => {
-        try {
-          const detail = await gapi.client.gmail.users.messages.get({
-            userId: 'me',
-            id: msg.id,
-            format: 'metadata',
-            metadataHeaders: ['From', 'Subject', 'Date', 'List-Unsubscribe'],
-          });
-          const headers = detail.result.payload.headers;
-          const from = extractHeader(headers, 'From');
-          return {
-            id: detail.result.id,
-            threadId: detail.result.threadId,
-            from,
-            fromEmail: extractEmailAddress(from).toLowerCase(),
-            subject: extractHeader(headers, 'Subject'),
-            snippet: detail.result.snippet || '',
-            date: extractHeader(headers, 'Date'),
-            labelIds: detail.result.labelIds || [],
-            unsubscribeUrl: extractUnsubscribeUrl(detail.result.payload.headers),
-          } as EmailMessage;
-        } catch (err) {
-          console.error('Error fetching email:', msg.id, err);
-          return null;
-        }
-      })
-    );
-    emails.push(...batchResults.filter((e): e is EmailMessage => e !== null));
+  
+  for (const msg of messages) {
+    try {
+      const detail = await gmailApiRequest(`/users/me/messages/${msg.id}`, {
+        method: 'GET',
+      });
+      const headers = detail.payload.headers;
+      const from = extractHeader(headers, 'From');
+      emails.push({
+        id: detail.id,
+        threadId: detail.threadId,
+        from,
+        fromEmail: extractEmailAddress(from).toLowerCase(),
+        subject: extractHeader(headers, 'Subject'),
+        snippet: detail.snippet || '',
+        date: extractHeader(headers, 'Date'),
+        labelIds: detail.labelIds || [],
+        unsubscribeUrl: extractUnsubscribeUrl(headers),
+      } as EmailMessage);
+    } catch (err) {
+      console.error('Error fetching email:', msg.id, err);
+    }
   }
-
+  
   return {
     emails,
-    nextPageToken: response.result.nextPageToken,
+    nextPageToken: response.nextPageToken,
   };
 }
 
 export async function trashEmail(emailId: string): Promise<boolean> {
   try {
-    await gapi.client.gmail.users.messages.trash({
-      userId: 'me',
-      id: emailId,
-    });
+    await gmailApiRequest(`/users/me/messages/${emailId}/trash`, { method: 'POST' });
     return true;
   } catch (err) {
     console.error('Error trashing email:', emailId, err);
@@ -201,11 +213,8 @@ export async function trashEmail(emailId: string): Promise<boolean> {
 
 export async function getTrashCount(): Promise<number> {
   try {
-    const response = await gapi.client.gmail.users.labels.get({
-      userId: 'me',
-      id: 'TRASH',
-    });
-    return response.result.messagesTotal || 0;
+    const response = await gmailApiRequest('/users/me/labels/TRASH');
+    return response.messagesTotal || 0;
   } catch (err) {
     console.error('Error fetching trash count', err);
     return 0;
@@ -215,34 +224,27 @@ export async function getTrashCount(): Promise<number> {
 export async function batchTrashEmails(emailIds: string[]): Promise<{ success: number; failed: number }> {
   let success = 0;
   let failed = 0;
-
-  // Process in batches of 5 to avoid rate limiting
-  for (let i = 0; i < emailIds.length; i += 5) {
-    const batch = emailIds.slice(i, i + 5);
-    const results = await Promise.all(batch.map((id) => trashEmail(id)));
-    success += results.filter(Boolean).length;
-    failed += results.filter((r) => !r).length;
-    // Small delay between batches
-    await new Promise((resolve) => setTimeout(resolve, 100));
+  
+  for (const id of emailIds) {
+    const result = await trashEmail(id);
+    if (result) success++;
+    else failed++;
+    await new Promise((resolve) => setTimeout(resolve, 200));
   }
-
+  
   return { success, failed };
 }
 
 export async function batchDeleteEmails(emailIds: string[]): Promise<{ success: number; failed: number }> {
   let success = 0;
   let failed = 0;
-
+  
   try {
-    // Gmail API allows up to 1000 IDs in batchDelete
     for (let i = 0; i < emailIds.length; i += 500) {
       const batch = emailIds.slice(i, i + 500);
-      await gapi.client.request({
-        path: 'https://gmail.googleapis.com/gmail/v1/users/me/messages/batchDelete',
+      await gmailApiRequest('/users/me/messages/batchDelete', {
         method: 'POST',
-        body: {
-          ids: batch
-        }
+        body: JSON.stringify({ ids: batch }),
       });
       success += batch.length;
     }
@@ -250,18 +252,16 @@ export async function batchDeleteEmails(emailIds: string[]): Promise<{ success: 
     console.error('Error batch deleting emails:', err);
     failed = emailIds.length - success;
   }
-
+  
   return { success, failed };
 }
 
-
-
 export async function getEmailProfile(): Promise<{ emailAddress: string; messagesTotal: number; threadsTotal: number }> {
-  const response = await gapi.client.gmail.users.getProfile({ userId: 'me' });
+  const response = await gmailApiRequest('/users/me/profile');
   return {
-    emailAddress: response.result.emailAddress,
-    messagesTotal: response.result.messagesTotal,
-    threadsTotal: response.result.threadsTotal,
+    emailAddress: response.emailAddress,
+    messagesTotal: response.messagesTotal,
+    threadsTotal: response.threadsTotal,
   };
 }
 
@@ -270,14 +270,12 @@ function extractUnsubscribeUrl(headers: any[]): string {
   const val = listUnsub ? listUnsub.value : '';
   if (!val) return '';
   
-  // List-Unsubscribe can have multiple links like <mailto:...>, <https://...>
   const links = val.split(',').map((s: string) => s.trim());
   const httpLink = links.find((l: string) => l.startsWith('<http'));
   if (httpLink) {
     return httpLink.replace(/[<>]/g, '');
   }
   
-  // Fallback to mailto if no http link
   const mailtoLink = links.find((l: string) => l.startsWith('<mailto'));
   if (mailtoLink) {
     return mailtoLink.replace(/[<>]/g, '');
@@ -288,19 +286,16 @@ function extractUnsubscribeUrl(headers: any[]): string {
 
 export async function unsubscribeFromEmail(emailId: string): Promise<boolean> {
   try {
-    const detail = await gapi.client.gmail.users.messages.get({
-      userId: 'me',
-      id: emailId,
-      format: 'metadata',
-      metadataHeaders: ['List-Unsubscribe'],
+    const detail = await gmailApiRequest(`/users/me/messages/${emailId}`, {
+      method: 'GET',
     });
     
-    const unsubscribeUrl = extractUnsubscribeUrl(detail.result.payload.headers);
+    const unsubscribeUrl = extractUnsubscribeUrl(detail.payload.headers);
     if (!unsubscribeUrl) {
       console.warn('No unsubscribe link found for email:', emailId);
       return false;
     }
-
+    
     if (unsubscribeUrl.startsWith('mailto:')) {
       window.location.href = unsubscribeUrl;
       return true;

@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef } from 'react';
 import {
   Play, CheckCircle, HelpCircle, AlertTriangle, Trash2, Shield,
-  Loader2, Eye, Radio, ShieldCheck, XCircle
+  Loader2, Eye, Radio, ShieldCheck, XCircle, ToggleLeft, ToggleRight,
+  Terminal
 } from 'lucide-react';
 import type { EmailMessage, DeletionRule, ApprovalItem, ActivityEntry, AIAnalysisResponse, ScanResult } from '../types';
 import { fetchEmails, batchTrashEmails } from '../services/gmail';
@@ -55,6 +56,8 @@ export default function EmailScan({
   /* ETA state */
   const [sessionStartTime, setSessionStartTime] = useState<number | null>(null);
   const [sessionEmailsProcessed, setSessionEmailsProcessed] = useState(0);
+  const [sessionDeletedCount, setSessionDeletedCount] = useState(0);
+  const [currentScanned, setCurrentScanned] = useState(0);
   const [etaMs, setEtaMs] = useState<number | null>(null);
   const [breatherCountdown, setBreatherCountdown] = useState<number | null>(null);
   const [isBreathing, setIsBreathing] = useState(false);
@@ -69,6 +72,21 @@ export default function EmailScan({
 
   const isAutoPilotRef = useRef(false);
   const breatherIntervalRef = useRef<number | null>(null);
+
+  /* Terminal logs */
+  const [terminalLogs, setTerminalLogs] = useState<string[]>([]);
+  const terminalRef = useRef<HTMLDivElement>(null);
+
+  const addLog = (msg: string) => {
+    const timestamp = new Date().toLocaleTimeString('en-US', { hour12: false });
+    setTerminalLogs(prev => [...prev.slice(-50), `[${timestamp}] ${msg}`]);
+  };
+
+  useEffect(() => {
+    if (terminalRef.current) {
+      terminalRef.current.scrollTop = terminalRef.current.scrollHeight;
+    }
+  }, [terminalLogs]);
 
   /* Sync status to parent */
   useEffect(() => {
@@ -113,6 +131,8 @@ export default function EmailScan({
     if (!isAutoPilotRunning) {
       setSessionStartTime(Date.now());
       setSessionEmailsProcessed(0);
+      setSessionDeletedCount(0);
+      setCurrentScanned(0);
       setEtaMs(null);
       setSessionStats({ deleted: 0, rulesCreated: 0, needsApproval: 0 });
     }
@@ -127,13 +147,18 @@ export default function EmailScan({
       if (isLooping && !isAutoPilotRef.current) {
         setIsScanning(false);
         setIsAutoPilotRunning(false);
+        addLog('STOPPED: Auto-pilot toggled off');
         return;
       }
       
       setIsBreathing(false);
       // Only reset steps if we are starting a fresh cycle, not midway
-      if (!isBreathing) resetScanState();
+      if (!isBreathing) {
+        resetScanState();
+        setTerminalLogs([]);
+      }
 
+      addLog(`Starting scan cycle (max ${maxEmails} emails)${dryRun ? ' [DRY RUN]' : ''}`);
       onActivity({
       id: crypto.randomUUID(),
       timestamp: new Date().toISOString(),
@@ -151,8 +176,10 @@ export default function EmailScan({
         query: 'in:inbox',
       });
       setEmails(fetchedEmails);
+      setCurrentScanned(fetchedEmails.length);
       currentToken = nextPageToken;
       setPageToken(nextPageToken);
+      addLog(`Fetched ${fetchedEmails.length} emails`);
 
       onActivity({
         id: crypto.randomUUID(),
@@ -198,7 +225,9 @@ export default function EmailScan({
 
       /* Auto-delete rule-matched emails */
       if (matchedForDeletion.length > 0 && autoDelete && !dryRun) {
-        await batchTrashEmails(matchedForDeletion);
+        const result = await batchTrashEmails(matchedForDeletion);
+        setSessionDeletedCount(prev => prev + result.success);
+        addLog(`Auto-deleted ${result.success} rule-matched emails`);
         onActivity({
           id: crypto.randomUUID(),
           timestamp: new Date().toISOString(),
@@ -224,7 +253,9 @@ export default function EmailScan({
 
       if (unmatched.length > 0) {
         setCurrentStep(2);
+        addLog(`Analyzing ${unmatched.length} emails with AI...`);
         const result = await analyzeEmails(lmStudioUrl, unmatched, rules, undefined, selectedModelId);
+        addLog(`AI analysis complete: ${result.classifications.filter(c => c.action === 'DELETE').length} delete, ${result.classifications.filter(c => c.action === 'KEEP').length} keep, ${result.classifications.filter(c => c.action === 'UNSURE').length} unsure`);
         setAnalysisResult(result);
 
         /* Step 3: Process results */
@@ -267,8 +298,9 @@ export default function EmailScan({
         /* Auto-delete confident deletions */
         if (confidentDelete.length > 0 && autoDelete && !dryRun) {
           const deleteIds = confidentDelete.map(c => c.emailId);
-          await batchTrashEmails(deleteIds);
-          aiDeleted = confidentDelete.length;
+          const result = await batchTrashEmails(deleteIds);
+          setSessionDeletedCount(prev => prev + result.success);
+          aiDeleted = result.success;
 
           onActivity({
             id: crypto.randomUUID(),
@@ -377,6 +409,7 @@ export default function EmailScan({
       }
 
       setScanComplete(true);
+      addLog(`Cycle complete: ${fetchedEmails.length} emails processed`);
 
       const now = Date.now();
       const updatedTotalProcessed = sessionEmailsProcessed + fetchedEmails.length;
@@ -397,6 +430,7 @@ export default function EmailScan({
         setShowCongrats(true);
       } else {
         // 15 sec breather before continuing
+        addLog('Taking a 15s breather...');
         setIsBreathing(true);
         setBreatherCountdown(15);
         let count = 15;
@@ -420,6 +454,7 @@ export default function EmailScan({
       const message = err instanceof Error ? err.message : 'An unknown error occurred';
       setError(message);
       setErrorStep(currentStep);
+      addLog(`ERROR: ${message}`);
       onActivity({
         id: crypto.randomUUID(),
         timestamp: new Date().toISOString(),
@@ -556,41 +591,52 @@ const stopAutoPilot = () => {
             </div>
           </div>
 
-          {/* Dry run toggle */}
-          <div>
-            <label className="block text-sm font-medium text-slate-700 mb-2">Safety Mode</label>
-            <button
-              onClick={() => onDryRunChange(!dryRun)}
-              disabled={isScanning}
-              className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-medium transition-all mr-2 ${
-                dryRun
-                  ? 'bg-emerald-50 text-emerald-700 ring-2 ring-emerald-300'
-                  : 'bg-slate-50 text-slate-600 ring-1 ring-slate-200 hover:bg-slate-100'
-              }`}
-            >
-              <Eye size={18} />
-              {dryRun ? 'Dry Run Active (no deletions)' : 'Enable Dry Run Mode'}
-            </button>
-            <p className="text-xs text-slate-400 mt-2 mb-2">
-              {dryRun
-                ? 'No emails will be deleted. AI analysis will still run and rules will be created.'
-                : 'Enable to preview what would be deleted without actually deleting anything.'}
+          {/* Mode Toggles */}
+          <div className="space-y-4">
+            {/* Dry Run Toggle */}
+            <div className="flex items-center justify-between p-4 bg-slate-50 rounded-xl border border-slate-200">
+              <div className="flex items-center gap-3">
+                <div className={`w-10 h-10 rounded-lg flex items-center justify-center ${dryRun ? 'bg-emerald-100' : 'bg-slate-200'}`}>
+                  <Eye size={20} className={dryRun ? 'text-emerald-600' : 'text-slate-500'} />
+                </div>
+                <div>
+                  <p className="text-sm font-semibold text-slate-900">Dry Run</p>
+                  <p className="text-xs text-slate-500">Preview deletions without deleting</p>
+                </div>
+              </div>
+              <button
+                onClick={() => onDryRunChange(!dryRun)}
+                disabled={isScanning}
+                className={`transition-all ${dryRun ? 'text-emerald-500' : 'text-slate-400 hover:text-slate-600'}`}
+              >
+                {dryRun ? <ToggleRight size={32} /> : <ToggleLeft size={32} />}
+              </button>
+            </div>
+            <p className="text-xs text-slate-400 -mt-2">
+              {dryRun ? 'No emails will be deleted. AI analysis will still run.' : 'When enabled, emails will NOT be deleted.'}
             </p>
 
-            <button
-              onClick={() => setAutoPilot(!autoPilot)}
-              disabled={isScanning}
-              className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-medium transition-all ${
-                autoPilot
-                  ? 'bg-blue-50 text-blue-700 ring-2 ring-blue-300'
-                  : 'bg-slate-50 text-slate-600 ring-1 ring-slate-200 hover:bg-slate-100'
-              }`}
-            >
-              <Radio size={18} />
-              {autoPilot ? 'Auto-Pilot Mode Active' : 'Enable Auto-Pilot Loop'}
-            </button>
-            <p className="text-xs text-slate-400 mt-2">
-              Iterates through your inbox automatically. Takes a 5s break between pages to prevent freezing.
+            {/* Auto-Pilot Toggle */}
+            <div className="flex items-center justify-between p-4 bg-slate-50 rounded-xl border border-slate-200">
+              <div className="flex items-center gap-3">
+                <div className={`w-10 h-10 rounded-lg flex items-center justify-center ${autoPilot ? 'bg-blue-100' : 'bg-slate-200'}`}>
+                  <Radio size={20} className={autoPilot ? 'text-blue-600' : 'text-slate-500'} />
+                </div>
+                <div>
+                  <p className="text-sm font-semibold text-slate-900">Auto-Pilot</p>
+                  <p className="text-xs text-slate-500">Loop through all emails automatically</p>
+                </div>
+              </div>
+              <button
+                onClick={() => setAutoPilot(!autoPilot)}
+                disabled={isScanning}
+                className={`transition-all ${autoPilot ? 'text-blue-500' : 'text-slate-400 hover:text-slate-600'}`}
+              >
+                {autoPilot ? <ToggleRight size={32} /> : <ToggleLeft size={32} />}
+              </button>
+            </div>
+            <p className="text-xs text-slate-400 -mt-2">
+              Takes a 5s break between pages to prevent freezing.
             </p>
           </div>
         </div>
@@ -636,9 +682,24 @@ const stopAutoPilot = () => {
               {scanComplete && !isAutoPilotRunning ? 'Scan Complete' : error ? 'Scan Failed' : 'Scanning Progress'}
             </h3>
             <div className="flex items-center gap-3">
+              {(isScanning || isAutoPilotRunning) && (
+                <div className="flex items-center gap-4 text-sm">
+                  <span className="text-slate-500">
+                    Scanned: <span className="font-semibold text-slate-700">{currentScanned}</span>
+                  </span>
+                  <span className="text-slate-300">|</span>
+                  <span className="text-red-500">
+                    Deleted: <span className="font-semibold">{sessionDeletedCount}</span>
+                  </span>
+                  <span className="text-slate-300">|</span>
+                  <span className="text-slate-500">
+                    Total: <span className="font-semibold text-slate-700">{sessionEmailsProcessed}</span>
+                  </span>
+                </div>
+              )}
               {isAutoPilotRunning && (
                 <span className={`text-xs font-bold px-3 py-1 rounded-full uppercase tracking-wider ${isBreathing ? 'bg-amber-100 text-amber-700 ring-1 ring-amber-200' : 'bg-blue-100 text-blue-700 ring-1 ring-blue-200'}`}>
-                  {isBreathing ? 'Phase: Breathing' : 'Phase: Working'}
+                  {isBreathing ? 'Breathing' : 'Working'}
                 </span>
               )}
               {isAutoPilotRunning && (
@@ -650,6 +711,39 @@ const stopAutoPilot = () => {
               {error && <AlertTriangle size={22} className="text-red-500" />}
             </div>
           </div>
+
+          {/* Mini Terminal */}
+          {(isScanning || isAutoPilotRunning || terminalLogs.length > 0) && (
+            <div className="mt-4 bg-slate-900 rounded-xl overflow-hidden">
+              <div className="flex items-center justify-between px-3 py-2 bg-slate-800 border-b border-slate-700">
+                <div className="flex items-center gap-2">
+                  <Terminal size={14} className="text-slate-400" />
+                  <span className="text-xs font-medium text-slate-300">Terminal</span>
+                </div>
+                <button
+                  onClick={() => setTerminalLogs([])}
+                  className="text-xs text-slate-500 hover:text-slate-300"
+                >
+                  Clear
+                </button>
+              </div>
+              <div 
+                ref={terminalRef}
+                className="p-3 h-32 overflow-y-auto font-mono text-xs leading-relaxed space-y-0.5"
+              >
+                {terminalLogs.length === 0 ? (
+                  <span className="text-slate-500">Waiting for activity...</span>
+                ) : (
+                  terminalLogs.map((log, idx) => (
+                    <div key={idx} className="text-slate-300">
+                      <span className="text-slate-500">{log.split(']')[0]}]</span>
+                      <span className="text-slate-300">{log.split(']')[1]}</span>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
 
           {/* Phase Progress Bar */}
           {isAutoPilotRunning && (

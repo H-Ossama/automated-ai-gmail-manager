@@ -48,74 +48,99 @@ export default function Dashboard({
   const keepRules = rules.filter(r => r.action === 'KEEP' && r.enabled).length;
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 mb-2">
-            <span className="px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-700 text-[10px] font-black uppercase tracking-widest">Active Session</span>
-            <div className="w-1 h-1 rounded-full bg-slate-300" />
-            <span className="text-[10px] text-slate-500 font-bold uppercase tracking-widest">{new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}</span>
-          </div>
-          <h2 className="text-4xl font-black text-slate-900 tracking-tight">System Overview</h2>
-          <p className="text-slate-500 mt-1 font-medium">Monitoring your intelligent inbox automation</p>
-        </div>
+    <div className="min-h-[calc(100vh-2rem)] flex flex-col bg-slate-50">
+      {/* Top nav bar */}
+      <header className="flex items-center justify-between px-8 py-5 border-b border-slate-200 bg-white">
         <div className="flex items-center gap-3">
-          {gmailConnected && (
-            <button
-              onClick={handleRefresh}
-              disabled={isRefreshing}
-              className={`group flex items-center gap-2 px-5 py-3 bg-white border border-slate-200 text-slate-700 rounded-2xl text-sm font-bold hover:border-indigo-200 hover:text-indigo-600 transition-all shadow-sm hover:shadow-md disabled:opacity-50 ${isRefreshing ? 'opacity-75' : ''}`}
-            >
-              <RefreshCw size={18} className={`${isRefreshing ? 'animate-spin' : ''} group-hover:rotate-180 transition-transform duration-500`} />
-              {isRefreshing ? 'Syncing...' : 'Synchronize'}
-            </button>
-          )}
+          <img src="/icon.png" alt="MailSweep" className="w-9 h-9 object-cover rounded-xl" />
+          <span className="text-base font-semibold text-slate-900 tracking-tight">MailSweep</span>
         </div>
-      </div>
-
-      {scanStatus?.isRunning && (
-        <div className="bg-blue-50 border border-blue-200 rounded-2xl p-5 flex items-start gap-4">
-          <Zap className="text-blue-500 shrink-0 mt-0.5" size={24} />
-          <div className="flex-1">
-            <h3 className="font-semibold text-blue-800">Auto-Pilot is Active</h3>
-            <p className="text-blue-700 text-sm mt-1">
-              Currently processing emails in the background. 
-              {scanStatus.etaMs !== null && scanStatus.etaMs >= 0 ? ` ETA: ${formatEta(scanStatus.etaMs)}` : ' ETA: Calculating...'}
-            </p>
-          </div>
+        <div className="flex items-center gap-4">
+          <span className="text-sm text-slate-500 font-medium">Dashboard</span>
           <button
-            onClick={() => onNavigate('scan')}
-            className="text-sm font-medium text-blue-800 hover:text-blue-900 flex items-center gap-1 shrink-0"
+            onClick={handleRefresh}
+            disabled={isRefreshing}
+            className="p-2 rounded-lg hover:bg-slate-100 transition-colors"
           >
-            View Progress <ArrowRight size={14} />
+            <RefreshCw size={18} className={isRefreshing ? 'animate-spin' : ''} />
           </button>
         </div>
-      )}
+      </header>
 
-      {/* Connection Warning */}
-      {!readyToScan && (
-        <div className="bg-amber-50 border border-amber-200 rounded-2xl p-5 flex items-start gap-4">
-          <AlertTriangle className="text-amber-500 shrink-0 mt-0.5" size={24} />
-          <div className="flex-1">
-            <h3 className="font-semibold text-amber-800">Setup Required</h3>
-            <p className="text-amber-700 text-sm mt-1">
-              {!gmailConnected && !lmStudioConnected && 'Connect both Gmail and LM Studio to start cleaning your inbox.'}
-              {!gmailConnected && lmStudioConnected && 'Connect your Gmail account to start scanning emails.'}
-              {gmailConnected && !lmStudioConnected && 'Connect to LM Studio to enable AI-powered email analysis.'}
-            </p>
-            <button
-              onClick={() => onNavigate('settings')}
-              className="mt-3 text-sm font-medium text-amber-800 hover:text-amber-900 flex items-center gap-1"
-            >
-              Go to Settings <ArrowRight size={14} />
-            </button>
+      {/* Main content */}
+      <main className="flex-1 px-6 py-10 overflow-auto">
+        <div className="w-full max-w-5xl mx-auto space-y-10">
+          {/* Section label */}
+          <div className="flex items-center gap-2">
+            <div className="w-5 h-px bg-slate-300" />
+            <span className="text-[11px] font-semibold uppercase tracking-widest text-slate-400">Dashboard</span>
           </div>
-        </div>
-      )}
 
-      {/* Stats Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+          {/* Headline */}
+          <div>
+            <h2 className="text-4xl sm:text-5xl font-bold text-slate-900 tracking-tight leading-tight mb-3">
+              System Overview
+            </h2>
+            <p className="text-base text-slate-500 leading-relaxed max-w-xl">
+              Monitor your AI-powered email automation and manage your inbox cleaning process.
+            </p>
+          </div>
+          <div className="flex items-center gap-3">
+            {gmailConnected && (
+              <button
+                onClick={handleRefresh}
+                disabled={isRefreshing}
+                className={`group flex items-center gap-2 px-5 py-3 bg-white border border-slate-200 text-slate-700 rounded-2xl text-sm font-bold hover:border-indigo-200 hover:text-indigo-600 transition-all shadow-sm hover:shadow-md disabled:opacity-50 ${isRefreshing ? 'opacity-75' : ''}`}
+              >
+                <RefreshCw size={18} className={`${isRefreshing ? 'animate-spin' : ''} group-hover:rotate-180 transition-transform duration-500`} />
+                {isRefreshing ? 'Syncing...' : 'Synchronize'}
+              </button>
+)}
+          </div>
+
+          {/* Scan Status Banner */}
+          {scanStatus?.isRunning && (
+            <div className="bg-blue-50 border border-blue-200 rounded-2xl p-5 flex items-start gap-4">
+              <Zap className="text-blue-500 shrink-0 mt-0.5" size={24} />
+              <div className="flex-1">
+                <h3 className="font-semibold text-blue-800">Auto-Pilot is Active</h3>
+                <p className="text-blue-700 text-sm mt-1">
+                  Currently processing emails in the background. 
+                  {scanStatus.etaMs !== null && scanStatus.etaMs >= 0 ? ` ETA: ${formatEta(scanStatus.etaMs)}` : ' ETA: Calculating...'}
+                </p>
+              </div>
+              <button
+                onClick={() => onNavigate('scan')}
+                className="text-sm font-medium text-blue-800 hover:text-blue-900 flex items-center gap-1 shrink-0"
+            >
+              View Progress <ArrowRight size={14} />
+              </button>
+            </div>
+          )}
+
+          {/* Connection Warning */}
+          {!readyToScan && (
+            <div className="bg-amber-50 border border-amber-200 rounded-2xl p-5 flex items-start gap-4">
+              <AlertTriangle className="text-amber-500 shrink-0 mt-0.5" size={24} />
+              <div className="flex-1">
+                <h3 className="font-semibold text-amber-800">Setup Required</h3>
+                <p className="text-amber-700 text-sm mt-1">
+                  {!gmailConnected && !lmStudioConnected && 'Connect both Gmail and LM Studio to start cleaning your inbox.'}
+                  {!gmailConnected && lmStudioConnected && 'Connect your Gmail account to start scanning emails.'}
+                  {gmailConnected && !lmStudioConnected && 'Connect to LM Studio to enable AI-powered email analysis.'}
+                </p>
+                <button
+                  onClick={() => onNavigate('settings')}
+                  className="mt-3 text-sm font-medium text-amber-800 hover:text-amber-900 flex items-center gap-1"
+                >
+                  Go to Settings <ArrowRight size={14} />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Stats Grid */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
         <StatCard
           icon={<Mail className="text-purple-500" size={24} />}
           label="Total Emails"
@@ -314,27 +339,29 @@ export default function Dashboard({
       </div>
 
       {/* Help & Resources */}
-      <div className="bg-indigo-50 rounded-2xl border border-indigo-200 p-6">
-        <div className="flex items-start gap-4">
-          <div className="w-10 h-10 bg-indigo-100 rounded-xl flex items-center justify-center shrink-0">
-            <HelpCircle className="text-indigo-600" size={22} />
-          </div>
-          <div className="flex-1">
-            <h3 className="text-lg font-semibold text-indigo-900 mb-2">Need Help?</h3>
-            <p className="text-indigo-700 text-sm mb-4">
-              Learn how to get the most out of MailSweep with our documentation and guides.
-            </p>
-            <a
-              href="https://github.com/H-Ossama/automated-ai-gmail-manager"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-2 text-indigo-600 hover:text-indigo-700 font-medium text-sm"
-            >
-              View Documentation <ExternalLink size={14} />
-            </a>
+          <div className="bg-indigo-50 rounded-2xl border border-indigo-200 p-6">
+            <div className="flex items-start gap-4">
+              <div className="w-10 h-10 bg-indigo-100 rounded-xl flex items-center justify-center shrink-0">
+                <HelpCircle className="text-indigo-600" size={22} />
+              </div>
+              <div className="flex-1">
+                <h3 className="text-lg font-semibold text-indigo-900 mb-2">Need Help?</h3>
+                <p className="text-indigo-700 text-sm mb-4">
+                  Learn how to get the most out of MailSweep with our documentation and guides.
+                </p>
+                <a
+                  href="https://github.com/H-Ossama/automated-ai-gmail-manager"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-2 text-indigo-600 hover:text-indigo-700 font-medium text-sm"
+                >
+                  View Documentation <ExternalLink size={14} />
+                </a>
+              </div>
+            </div>
           </div>
         </div>
-      </div>
+      </main>
     </div>
   );
 }
@@ -470,7 +497,7 @@ function TipCard({ icon, title, description, action, onClick, primary }: {
             }`}
           >
             {action} <ArrowRight size={14} />
-          </button>
+</button>
         )}
       </div>
     </div>
